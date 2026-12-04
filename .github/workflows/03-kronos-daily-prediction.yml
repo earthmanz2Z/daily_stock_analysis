@@ -1,17 +1,15 @@
 name: Kronos每日预测（日报）
 
 on:
-  # 普通工作日：02:00执行前一日数据
+  # 无冲突日：周二-周五且非1日，周日非1日，02:00
   schedule:
-    - cron: '0 18 * * 2-5,0'  # 周二-周五和周日 02:00
+    - cron: '0 18 2-31 * 2-5'  # 周二-周五非1日 02:00
+    - cron: '0 18 2-31 * 0'    # 周日非1日 02:00
 
-  # 周一（无论是否1日）：01:00执行（优先级1）
-    - cron: '0 17 * * 1'  # 周一 01:00
+  # 冲突日（所有周一，所有1日）：01:00
+    - cron: '0 17 * * 1'       # 所有周一 01:00（日报+周报冲突）
+    - cron: '0 17 1 * *'       # 所有1日 01:00（日报+月报冲突，或三者冲突）
 
-  # 1日（如果不是周一）：01:00执行（优先级1）
-    - cron: '0 17 1 * 2-5,0'  # 1日非周一 01:00
-
-  # 手动触发
   workflow_dispatch:
     inputs:
       date:
@@ -35,72 +33,44 @@ jobs:
         with:
           submodules: 'recursive'
 
-      - name: 检测冲突并延迟（如果是1日周一且有其他任务）
-        id: check_schedule
-        run: |
-          DAY=$(date +%d)
-          DOW=$(date +%u)
-          HOUR=$(date +%H)
-
-          echo "当前：${DAY}日，周${DOW}，${HOUR}时"
-
-          # 周一或1日时，日报在01:00执行（优先级1）
-          # 其他时间在02:00执行
-          if ([ "$DOW" = "1" ] || [ "$DAY" = "01" ]) && [ "$HOUR" = "01" ]; then
-            echo "priority_time=true" >> $GITHUB_OUTPUT
-            echo "✅ 日报优先时段（01:00），立即执行"
-          elif [ "$DOW" != "1" ] && [ "$DAY" != "01" ] && [ "$HOUR" = "02" ]; then
-            echo "priority_time=true" >> $GITHUB_OUTPUT
-            echo "✅ 普通工作日（02:00），正常执行"
-          else
-            echo "priority_time=false" >> $GITHUB_OUTPUT
-            echo "⚠️ 非预定时间，跳过"
-          fi
-
       - name: 设置 Python 环境
-        if: steps.check_schedule.outputs.priority_time == 'true'
         uses: actions/setup-python@v6
         with:
           python-version: '3.11'
           cache: 'pip'
 
       - name: 安装 Kronos 依赖
-        if: steps.check_schedule.outputs.priority_time == 'true'
         run: |
           cd ../Kronos
           pip install -r requirements.txt
 
       - name: 安装 daily_stock_analysis 依赖
-        if: steps.check_schedule.outputs.priority_time == 'true'
         run: |
           pip install --upgrade pip
           pip install -r requirements.txt
           pip install matplotlib psutil
 
       - name: 创建 kronos_predictions 表
-        if: steps.check_schedule.outputs.priority_time == 'true'
         run: |
           python3 -c "
 from sqlalchemy import create_engine
 from src.data_layer.kronos_models import Base
 engine = create_engine('sqlite:///data/stock_analysis.db')
 Base.metadata.create_all(engine)
-print('✅ kronos_predictions表已创建或已存在')
+print('✅ kronos_predictions表已创建')
           "
 
       - name: 运行 Kronos 预测（前一日数据，100次采样）
-        if: steps.check_schedule.outputs.priority_time == 'true'
         run: |
           if [ -n "${{ inputs.date }}" ]; then
             python3 run_daily_kronos.py --date "${{ inputs.date }}" --sample-count ${{ inputs.sample_count || 100 }}
           else
             # 默认预测昨天的数据
             YESTERDAY=$(date -d "yesterday" +%Y-%m-%d)
-            python3 run_daily_kronos.py --date "$YESTERDAY" --sample-count ${{ inputs.sample_count || 100 }}
+            python3 run_daily_kronos.py --date "$YESTERDAY" --sample-count 100
           fi
 
       - name: 验证预测数据
-        if: steps.check_schedule.outputs.priority_time == 'true'
         run: |
           python3 -c "
 import sqlite3
@@ -116,13 +86,12 @@ conn.close()
           "
 
       - name: 提交预测数据到仓库
-        if: steps.check_schedule.outputs.priority_time == 'true'
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
           git add data/stock_analysis.db -f
           if ! git diff-index --quiet HEAD --; then
-            git commit -m "data: update Kronos predictions $(date +%Y-%m-%d)"
+            git commit -m "data: Kronos predictions $(date -d yesterday +%Y-%m-%d)"
             git push origin main
           else
             echo "No changes to commit"
