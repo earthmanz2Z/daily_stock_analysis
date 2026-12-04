@@ -1,16 +1,16 @@
 name: 生成周报
 
 on:
-  # 每周一 00:00 UTC（北京时间周一 08:00）生成上一周的周报
+  # 每周一凌晨1点运行（UTC 17:00 周日 = 北京时间周一 01:00）
   schedule:
-    - cron: '0 0 * * 1'
+    - cron: '0 17 * * 0'
 
   # 手动触发
   workflow_dispatch:
     inputs:
       week:
         description: '周报周数 (格式: 2026-W44)'
-        required: true
+        required: false
         type: string
 
 jobs:
@@ -21,6 +21,8 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v5
+        with:
+          submodules: 'recursive'
 
       - name: 设置 Python 环境
         uses: actions/setup-python@v6
@@ -32,24 +34,60 @@ jobs:
         run: |
           pip install --upgrade pip
           pip install -r requirements.txt
+          pip install matplotlib psutil
 
-      - name: 生成上一周的周报（自动触发）
+      - name: 生成上周周报
         if: github.event_name == 'schedule'
         run: |
-          python main.py --latest-weekly
+          python3 -c "
+from datetime import date
+from src.services.enhanced_report_aggregator import generate_weekly_report_with_kronos
+
+# 获取上周的年份和周数
+today = date.today()
+year, week, _ = today.isocalendar()
+prev_week = week - 1 if week > 1 else 52
+prev_year = year if week > 1 else year - 1
+
+print(f'生成 {prev_year} 年第 {prev_week} 周的周报')
+
+report_path = generate_weekly_report_with_kronos(
+    db_path='data/stock_analysis.db',
+    year=prev_year,
+    week=prev_week,
+    stock_codes=['000009', '000049', '002340', '600703']
+)
+print(f'✅ 周报已生成: {report_path}')
+          "
 
       - name: 生成指定周的周报（手动触发）
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.week != ''
         run: |
-          python main.py --weekly-report ${{ inputs.week }}
+          python3 -c "
+from src.services.enhanced_report_aggregator import generate_weekly_report_with_kronos
+
+# 解析输入的周数（格式: 2026-W44）
+week_str = '${{ inputs.week }}'
+year, week = int(week_str.split('-W')[0]), int(week_str.split('-W')[1])
+
+print(f'生成 {year} 年第 {week} 周的周报')
+
+report_path = generate_weekly_report_with_kronos(
+    db_path='data/stock_analysis.db',
+    year=year,
+    week=week,
+    stock_codes=['000009', '000049', '002340', '600703']
+)
+print(f'✅ 周报已生成: {report_path}')
+          "
 
       - name: 提交周报到仓库
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
-          git add reports/weekly/ -A
+          git add reports/weekly/ data/cache/kronos_charts/ -A
           if ! git diff-index --quiet HEAD --; then
-            git commit -m "docs: generate weekly report"
+            git commit -m "docs: generate weekly report $(date +%Y-W%V)"
             git push origin main
           else
             echo "No changes to commit"
