@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Kronos预测资源限制器 - 防止撑爆服务器
+Kronos预测资源限制器 - 凌晨2点固定运行，宽松限制
 
-设计原则：
-1. 日报时段（18:00）严格限制：单进程、CPU限制、超时保护
-2. 周报/月报（凌晨）可适当放宽
-3. 失败不阻断主流程
+修正后的策略：
+- Kronos预测固定在凌晨2点运行（非黄金时段）
+- 始终使用100次完整采样
+- 宽松的资源限制（4GB内存，90% CPU，30分钟超时）
 """
 
 import os
@@ -20,14 +20,14 @@ logger = logging.getLogger(__name__)
 
 
 class ResourceLimiter:
-    """资源限制器"""
+    """资源限制器 - 简化版，凌晨运行固定配置"""
 
     def __init__(
         self,
-        max_memory_mb: int = 2048,       # 最大内存2GB
-        max_cpu_percent: int = 80,       # CPU使用率上限80%
-        timeout_seconds: int = 600,      # 超时10分钟
-        enable_strict_mode: bool = True  # 严格模式（日报时段）
+        max_memory_mb: int = 4096,       # 凌晨固定4GB
+        max_cpu_percent: int = 90,       # CPU上限90%
+        timeout_seconds: int = 1800,     # 凌晨固定30分钟
+        enable_strict_mode: bool = False # 凌晨不启用严格模式
     ):
         self.max_memory_mb = max_memory_mb
         self.max_cpu_percent = max_cpu_percent
@@ -52,12 +52,6 @@ class ResourceLimiter:
             logger.error(f"❌ Memory limit exceeded: {mem_mb:.1f}MB > {self.max_memory_mb}MB")
             return False
 
-        # 检查CPU（仅在严格模式）
-        if self.enable_strict_mode:
-            cpu_percent = self.process.cpu_percent(interval=1)
-            if cpu_percent > self.max_cpu_percent:
-                logger.warning(f"⚠️ CPU usage high: {cpu_percent:.1f}% > {self.max_cpu_percent}%")
-
         # 检查超时
         if self.start_time:
             elapsed = time.time() - self.start_time
@@ -70,15 +64,7 @@ class ResourceLimiter:
     def start_monitoring(self):
         """开始监控"""
         self.start_time = time.time()
-
-        # 设置进程优先级（nice值）
-        if self.enable_strict_mode:
-            try:
-                # nice值 10 = 低优先级，不抢占其他任务
-                os.nice(10)
-                logger.info("✅ Process priority set to low (nice=10)")
-            except:
-                pass
+        logger.info(f"✅ Resource limiter started: max_memory={self.max_memory_mb}MB, timeout={self.timeout_seconds}s")
 
     def get_stats(self) -> dict:
         """获取资源统计"""
@@ -91,92 +77,29 @@ class ResourceLimiter:
         }
 
 
-def is_prime_time() -> bool:
-    """
-    判断是否为黄金时段（日报生成时间）
-
-    Returns:
-        True if 17:00-20:00 Beijing time
-    """
-    now = datetime.now()
-    hour = now.hour
-
-    # 假设服务器时区为UTC+8（北京时间）
-    # 17:00-20:00 是日报生成的黄金时段
-    return 17 <= hour < 20
-
-
 def get_resource_limits() -> dict:
     """
-    根据时段获取资源限制配置
+    获取资源限制配置（凌晨2点固定配置）
+
+    Kronos预测固定在凌晨2点运行，始终使用完整采样和宽松限制
 
     Returns:
         {
-            "max_memory_mb": int,
-            "max_cpu_percent": int,
-            "timeout_seconds": int,
-            "enable_strict_mode": bool,
-            "max_concurrent_stocks": int
+            "max_memory_mb": 4096,
+            "max_cpu_percent": 90,
+            "timeout_seconds": 1800,  # 30分钟
+            "enable_strict_mode": False,
+            "max_concurrent_stocks": 1,
+            "sample_count": 100,  # 完整采样
+            "device": "cpu"
         }
     """
-    if is_prime_time():
-        # 日报时段：严格限制
-        return {
-            "max_memory_mb": 2048,          # 2GB内存
-            "max_cpu_percent": 80,          # CPU 80%
-            "timeout_seconds": 600,         # 10分钟超时
-            "enable_strict_mode": True,
-            "max_concurrent_stocks": 1,     # 串行处理（不并发）
-            "sample_count": 50,             # 减少采样（100 → 50）
-            "device": "cpu"                 # 强制CPU（不用GPU）
-        }
-    else:
-        # 周报/月报（凌晨）：适当放宽
-        return {
-            "max_memory_mb": 4096,          # 4GB内存
-            "max_cpu_percent": 90,          # CPU 90%
-            "timeout_seconds": 1200,        # 20分钟超时
-            "enable_strict_mode": False,
-            "max_concurrent_stocks": 1,     # 仍串行（安全起见）
-            "sample_count": 100,            # 完整采样
-            "device": "cpu"                 # CPU优先
-        }
-
-
-# 使用示例（集成到 run_daily_kronos.py）
-"""
-from src.services.resource_limiter import ResourceLimiter, get_resource_limits
-
-# 获取资源限制配置
-limits = get_resource_limits()
-
-# 初始化限制器
-limiter = ResourceLimiter(
-    max_memory_mb=limits["max_memory_mb"],
-    max_cpu_percent=limits["max_cpu_percent"],
-    timeout_seconds=limits["timeout_seconds"],
-    enable_strict_mode=limits["enable_strict_mode"]
-)
-
-# 开始监控
-limiter.start_monitoring()
-
-# 运行Kronos
-runner = KronosRunner(
-    sample_count=limits["sample_count"],
-    device=limits["device"]
-)
-
-for stock_code, stock_name in TARGET_STOCKS:
-    # 检查资源
-    if not limiter.check_resources():
-        logger.error(f"Resource limit exceeded, skipping {stock_code}")
-        break
-
-    # 运行预测
-    runner.run_prediction(...)
-
-# 输出统计
-stats = limiter.get_stats()
-logger.info(f"Resource usage: {stats}")
-"""
+    return {
+        "max_memory_mb": 4096,          # 4GB内存
+        "max_cpu_percent": 90,          # CPU 90%
+        "timeout_seconds": 1800,        # 30分钟超时（4只股票 × 100采样）
+        "enable_strict_mode": False,    # 凌晨不启用严格模式
+        "max_concurrent_stocks": 1,     # 串行处理
+        "sample_count": 100,            # 完整采样（日数据需要100条预测路径）
+        "device": "cpu"                 # CPU优先
+    }
