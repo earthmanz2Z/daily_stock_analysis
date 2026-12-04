@@ -132,6 +132,9 @@ def main():
     connection = engine.raw_connection()
 
     try:
+        # 获取资源限制配置
+        limits = get_resource_limits()
+
         # 初始化资源限制器
         limiter = ResourceLimiter(
             max_memory_mb=limits["max_memory_mb"],
