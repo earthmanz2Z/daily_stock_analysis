@@ -25,6 +25,7 @@ from api.v1.endpoints import (
     history,
     intelligence,
     portfolio,
+    reports,
     stocks,
     system_config,
     usage,
@@ -122,6 +123,11 @@ router.include_router(
     intelligence.router,
     prefix="/intelligence",
     tags=["Intelligence"]
+)
+
+router.include_router(
+    reports.router,
+    tags=["Reports"]
 )
 
 router.include_router(

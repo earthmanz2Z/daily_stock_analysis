@@ -1,0 +1,56 @@
+name: 生成月报
+
+on:
+  # 每月 1 日 00:00 UTC（北京时间 1 日 08:00）生成上一个月的月报
+  schedule:
+    - cron: '0 0 1 * *'
+
+  # 手动触发
+  workflow_dispatch:
+    inputs:
+      month:
+        description: '月报月份 (格式: 2026-11)'
+        required: true
+        type: string
+
+jobs:
+  generate-monthly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v5
+
+      - name: 设置 Python 环境
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: 安装依赖
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: 生成上一个月的月报（自动触发）
+        if: github.event_name == 'schedule'
+        run: |
+          python main.py --latest-monthly
+
+      - name: 生成指定月的月报（手动触发）
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          python main.py --monthly-report ${{ inputs.month }}
+
+      - name: 提交月报到仓库
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git add reports/monthly/ -A
+          if ! git diff-index --quiet HEAD --; then
+            git commit -m "docs: generate monthly report"
+            git push origin main
+          else
+            echo "No changes to commit"
+        continue-on-error: true

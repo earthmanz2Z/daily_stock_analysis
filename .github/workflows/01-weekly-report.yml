@@ -1,0 +1,56 @@
+name: 生成周报
+
+on:
+  # 每周一 00:00 UTC（北京时间周一 08:00）生成上一周的周报
+  schedule:
+    - cron: '0 0 * * 1'
+
+  # 手动触发
+  workflow_dispatch:
+    inputs:
+      week:
+        description: '周报周数 (格式: 2026-W44)'
+        required: true
+        type: string
+
+jobs:
+  generate-weekly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v5
+
+      - name: 设置 Python 环境
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: 安装依赖
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: 生成上一周的周报（自动触发）
+        if: github.event_name == 'schedule'
+        run: |
+          python main.py --latest-weekly
+
+      - name: 生成指定周的周报（手动触发）
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          python main.py --weekly-report ${{ inputs.week }}
+
+      - name: 提交周报到仓库
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git add reports/weekly/ -A
+          if ! git diff-index --quiet HEAD --; then
+            git commit -m "docs: generate weekly report"
+            git push origin main
+          else
+            echo "No changes to commit"
+        continue-on-error: true

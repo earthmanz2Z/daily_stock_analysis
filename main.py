@@ -476,6 +476,12 @@ def parse_arguments(argv: Optional[List[str]] = None) -> argparse.Namespace:
     )
 
     parser.add_argument(
+        '--mock-analysis',
+        action='store_true',
+        help='使用仿真分析模式（基于技术指标生成分析结果，无需LLM配置）'
+    )
+
+    parser.add_argument(
         '--no-run-immediately',
         action='store_true',
         help='定时任务启动时不立即执行一次'
@@ -575,6 +581,33 @@ def parse_arguments(argv: Optional[List[str]] = None) -> argparse.Namespace:
         '--etf-rotation',
         action='store_true',
         help='运行 ETF 轮动：输出最新调仓信号与规则回测报告（不调用 LLM，配置见 ETF_ROTATION_*）'
+    )
+
+    # === Report Generation ===
+    parser.add_argument(
+        '--weekly-report',
+        type=str,
+        metavar='YYYY-W##',
+        help='生成周报（格式：2026-W44）；自动加载该周的日报并聚合'
+    )
+
+    parser.add_argument(
+        '--monthly-report',
+        type=str,
+        metavar='YYYY-MM',
+        help='生成月报（格式：2026-11）；自动加载该月的日报并聚合'
+    )
+
+    parser.add_argument(
+        '--latest-weekly',
+        action='store_true',
+        help='生成上一周的周报'
+    )
+
+    parser.add_argument(
+        '--latest-monthly',
+        action='store_true',
+        help='生成上一个月的月报'
     )
 
     return parser.parse_args(argv)
@@ -1468,6 +1501,47 @@ def run_full_analysis(
 
         logger.info("\nTask execution completed")
 
+        # === 新增：保存日数据到 SQLite 数据库（从 Kronos 分析结果） ===
+        try:
+            if results and not getattr(args, "dry_run", False):
+                from src.data_layer import DataRepository
+                from datetime import date as date_class
+
+                repo = DataRepository("sqlite:///market.db")
+                today = date_class.today()
+
+                logger.info(f"💾 保存 {len(results)} 只股票的日数据到 SQLite...")
+
+                for result in results:
+                    try:
+                        # 从 Kronos 分析结果提取关键数据
+                        stock_id = result.code
+                        stock_name = result.name
+
+                        # 技术指标（从 Kronos 模型分析结果）
+                        indicators = {
+                            "analysis_signal": result.operation_advice if hasattr(result, 'operation_advice') else "持仓",
+                            "analysis_score": int(result.sentiment_score) if hasattr(result, 'sentiment_score') else 50,
+                            "analysis_reason": f"Kronos分析: {result.name}" if hasattr(result, 'name') else "",
+                            "trend_prediction": result.trend_prediction if hasattr(result, 'trend_prediction') else "未知",
+                        }
+
+                        # 保存到数据库
+                        repo.insert_technical_indicators(
+                            stock_id=stock_id,
+                            date_=today,
+                            indicators=indicators
+                        )
+
+                        logger.debug(f"   ✅ {stock_id}: {indicators['analysis_signal']} | 评分 {indicators['analysis_score']}")
+                    except Exception as e:
+                        logger.warning(f"   ⚠️  保存 {result.code} 日数据失败: {e}")
+
+                logger.info(f"✅ 日数据保存完成: {len(results)} 只股票")
+
+        except Exception as e:
+            logger.warning(f"⚠️  日数据保存异常: {e}")
+
         # === 新增：生成飞书云文档 ===
         try:
             from src.feishu_doc import FeishuDocManager
@@ -1509,6 +1583,46 @@ def run_full_analysis(
 
         except Exception as e:
             logger.error(f"Failed to generate Feishu doc: {e}")
+
+        # === Task 3: 新增 - 计算周报/月报聚合数据（新数据层） ===
+        try:
+            # 只在成功完成分析后才计算聚合数据
+            if not getattr(args, "dry_run", False) and results and stock_codes:
+                from src.data_layer import DataRepository
+                from datetime import date as date_class
+
+                today = date_class.today()
+                repo = DataRepository("sqlite:///market.db")
+
+                # 检查是否是周五 - 更新本周的聚合数据
+                if today.weekday() == 4:  # 周五 (0=周一, 4=周五)
+                    year, week, _ = today.isocalendar()
+                    logger.info(f"📊 周五检测: 计算本周聚合数据 ({year}-W{week:02d})...")
+
+                    for stock_code in stock_codes:
+                        try:
+                            repo.compute_weekly_aggregate(stock_code, year=year, week=week)
+                        except Exception as e:
+                            logger.debug(f"周报聚合计算异常 {stock_code}: {e}")
+
+                    logger.info(f"✅ 周报聚合计算完成: {year}-W{week:02d}")
+
+                # 检查是否是月初 - 更新上个月的聚合数据
+                if today.day == 1:
+                    # 计算上个月
+                    last_month_end = today.replace(day=1) - timedelta(days=1)
+                    logger.info(f"📊 月初检测: 计算上月聚合数据 ({last_month_end.year}-{last_month_end.month:02d})...")
+
+                    for stock_code in stock_codes:
+                        try:
+                            repo.compute_monthly_aggregate(stock_code, year=last_month_end.year, month=last_month_end.month)
+                        except Exception as e:
+                            logger.debug(f"月报聚合计算异常 {stock_code}: {e}")
+
+                    logger.info(f"✅ 月报聚合计算完成: {last_month_end.year}-{last_month_end.month:02d}")
+
+        except Exception as e:
+            logger.warning(f"⚠️  聚合数据计算异常: {e}")
 
         final_result = (
             deferred_failure_result
@@ -2025,6 +2139,78 @@ def main(argv: Optional[List[str]] = None) -> int:
         result = run_notification_diagnostics(config)
         print(format_notification_diagnostics(result))
         return 0 if result.ok else 1
+
+    # === 处理周报/月报生成 ===
+    if getattr(args, "weekly_report", None) or getattr(args, "latest_weekly", False):
+        from src.services.report_aggregator import ReportAggregator
+        from datetime import datetime as dt_class
+
+        # 使用新数据层（SQLite）生成报告，提升性能
+        aggregator = ReportAggregator(reports_dir="reports", db_url="sqlite:///market.db")
+
+        if getattr(args, "latest_weekly", False):
+            # 生成上一周的周报
+            today = date.today()
+            current_week = today.isocalendar()[1]
+            current_year = today.isocalendar()[0]
+            week_to_generate = current_week - 1 if current_week > 1 else 52
+            year_to_generate = current_year if current_week > 1 else current_year - 1
+        else:
+            # 解析格式：2026-W44
+            week_str = getattr(args, "weekly_report", "")
+            try:
+                parts = week_str.split("-W")
+                year_to_generate = int(parts[0])
+                week_to_generate = int(parts[1])
+            except (ValueError, IndexError):
+                logger.error(f"无效的周报格式: {week_str}，应为 YYYY-W##")
+                return 1
+
+        logger.info(f"生成周报: {year_to_generate} 年第 {week_to_generate} 周")
+        result_file = aggregator.generate_weekly_report(year_to_generate, week_to_generate)
+        if result_file:
+            logger.info(f"周报已生成: {result_file}")
+            print(f"✅ 周报已生成: {result_file}")
+            return 0
+        else:
+            logger.error(f"生成周报失败")
+            return 1
+
+    if getattr(args, "monthly_report", None) or getattr(args, "latest_monthly", False):
+        from src.services.report_aggregator import ReportAggregator
+
+        # 使用新数据层（SQLite）生成报告，提升性能
+        aggregator = ReportAggregator(reports_dir="reports", db_url="sqlite:///market.db")
+
+        if getattr(args, "latest_monthly", False):
+            # 生成上一个月的月报
+            today = date.today()
+            if today.month == 1:
+                month_to_generate = 12
+                year_to_generate = today.year - 1
+            else:
+                month_to_generate = today.month - 1
+                year_to_generate = today.year
+        else:
+            # 解析格式：2026-11
+            month_str = getattr(args, "monthly_report", "")
+            try:
+                parts = month_str.split("-")
+                year_to_generate = int(parts[0])
+                month_to_generate = int(parts[1])
+            except (ValueError, IndexError):
+                logger.error(f"无效的月报格式: {month_str}，应为 YYYY-MM")
+                return 1
+
+        logger.info(f"生成月报: {year_to_generate} 年 {month_to_generate} 月")
+        result_file = aggregator.generate_monthly_report(year_to_generate, month_to_generate)
+        if result_file:
+            logger.info(f"月报已生成: {result_file}")
+            print(f"✅ 月报已生成: {result_file}")
+            return 0
+        else:
+            logger.error(f"生成月报失败")
+            return 1
 
     # 解析股票列表（统一为大写 Issue #355）
     # Story 1.5: 一次性 --stocks 入口使用 parse_analysis_target 构造结构化

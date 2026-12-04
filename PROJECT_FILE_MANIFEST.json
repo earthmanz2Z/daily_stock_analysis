@@ -1,0 +1,86 @@
+[
+  {
+    "type": "code",
+    "path": "main.py",
+    "lines": 2482,
+    "size_kb": 98.5
+  },
+  {
+    "type": "code",
+    "path": "src/services/report_aggregator.py",
+    "lines": 838,
+    "size_kb": 32.5
+  },
+  {
+    "type": "code",
+    "path": "src/data_layer/models.py",
+    "lines": 203,
+    "size_kb": 6.8
+  },
+  {
+    "type": "code",
+    "path": "src/data_layer/repository.py",
+    "lines": 468,
+    "size_kb": 16.8
+  },
+  {
+    "type": "code",
+    "path": "src/data_layer/incremental_fetcher.py",
+    "lines": 190,
+    "size_kb": 6.0
+  },
+  {
+    "type": "code",
+    "path": "src/data_layer/__init__.py",
+    "lines": 23,
+    "size_kb": 0.6
+  },
+  {
+    "type": "code",
+    "path": "src/data_layer/migrations.py",
+    "lines": 65,
+    "size_kb": 1.5
+  },
+  {
+    "type": "document",
+    "path": "PROJECT_DELIVERY_REPORT.md",
+    "lines": 412,
+    "size_kb": 10.0
+  },
+  {
+    "type": "document",
+    "path": "PHASE_2_SUMMARY.md",
+    "lines": 397,
+    "size_kb": 10.2
+  },
+  {
+    "type": "document",
+    "path": "PHASE_1_STATUS.md",
+    "lines": 283,
+    "size_kb": 7.3
+  },
+  {
+    "type": "document",
+    "path": "DATA_LAYER_DESIGN.md",
+    "lines": 495,
+    "size_kb": 12.0
+  },
+  {
+    "type": "document",
+    "path": "QUICK_START.md",
+    "lines": 399,
+    "size_kb": 10.5
+  },
+  {
+    "type": "document",
+    "path": "GITHUB_RESEARCH_SYNTHESIS.md",
+    "lines": 458,
+    "size_kb": 12.7
+  },
+  {
+    "type": "database",
+    "path": "market.db",
+    "size_kb": 68.0,
+    "tables": 5
+  }
+]

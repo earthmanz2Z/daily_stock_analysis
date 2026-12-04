@@ -25,9 +25,9 @@ logger = logging.getLogger(__name__)
 
 # SMTP 服务器配置（自动识别）
 SMTP_CONFIGS = {
-    # QQ邮箱
-    "qq.com": {"server": "smtp.qq.com", "port": 465, "ssl": True},
-    "foxmail.com": {"server": "smtp.qq.com", "port": 465, "ssl": True},
+    # QQ邮箱 - 改用 port 587 + STARTTLS（port 465 在某些网络环境超时）
+    "qq.com": {"server": "smtp.qq.com", "port": 587, "ssl": False},
+    "foxmail.com": {"server": "smtp.qq.com", "port": 587, "ssl": False},
     # 网易邮箱
     "163.com": {"server": "smtp.163.com", "port": 465, "ssl": True},
     "126.com": {"server": "smtp.126.com", "port": 465, "ssl": True},
