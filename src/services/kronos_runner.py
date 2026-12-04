@@ -169,8 +169,10 @@ class KronosRunner:
         x_df = historical_df[['open', 'high', 'low', 'close', 'volume', 'amount']].tail(self.lookback_bars)
         x_timestamp = pd.Series(historical_df['date'].tail(self.lookback_bars).values)
 
-        origin_date = historical_df['date'].iloc[-1]
-        origin_close = historical_df['close'].iloc[-1]
+        origin_date_raw = historical_df["date"].iloc[-1]
+        origin_date = pd.to_datetime(origin_date_raw)
+        origin_date_raw = historical_df["date"].iloc[-1]
+        origin_date = pd.to_datetime(origin_date_raw)
 
         # 生成未来时间戳（交易日）
         y_timestamp = pd.bdate_range(
