@@ -1,9 +1,12 @@
 name: 生成月报
 
 on:
-  # 每月1日凌晨1点运行（UTC 17:00 月末最后一天 = 北京时间1日 01:00）
+  # 1日非周一：01:00执行
   schedule:
-    - cron: '0 17 28-31 * *'
+    - cron: '0 17 1 * 2-5,0'  # 1日非周一 01:00
+
+  # 1日周一：05:00执行（让日报01:00和周报03:00先完成）
+    - cron: '0 21 1 * 1'  # 1日周一 05:00
 
   # 手动触发
   workflow_dispatch:
@@ -65,7 +68,6 @@ print(f'✅ 月报已生成: {report_path}')
           python3 -c "
 from src.services.enhanced_report_aggregator import generate_monthly_report_with_kronos
 
-# 解析输入的月份（格式: 2026-11）
 month_str = '${{ inputs.month }}'
 year, month = int(month_str.split('-')[0]), int(month_str.split('-')[1])
 
