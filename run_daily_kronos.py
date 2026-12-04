@@ -29,6 +29,7 @@ from sqlalchemy.orm import sessionmaker
 
 from src.services.kronos_runner import KronosRunner
 from src.data_layer.kronos_models import Base as KronosBase
+from src.services.resource_limiter import ResourceLimiter, get_resource_limits
 
 # 配置日志
 logging.basicConfig(
@@ -131,6 +132,16 @@ def main():
     connection = engine.raw_connection()
 
     try:
+        # 初始化资源限制器
+        limiter = ResourceLimiter(
+            max_memory_mb=limits["max_memory_mb"],
+            max_cpu_percent=limits["max_cpu_percent"],
+            timeout_seconds=limits["timeout_seconds"],
+            enable_strict_mode=limits["enable_strict_mode"]
+        )
+        limiter.start_monitoring()
+        logger.info(f"Resource limits: {limits}")
+
         # 初始化Kronos运行器
         runner = KronosRunner(
             kronos_path="/opt/family-a-share/Kronos",
@@ -152,6 +163,19 @@ def main():
             stock_codes=TARGET_STOCKS,
             prediction_date=prediction_date
         )
+
+        # 检查最终资源状态
+        if not limiter.check_resources():
+            logger.warning("⚠️ Resource limits reached during execution")
+
+        # 输出统计
+        stats = limiter.get_stats()
+        logger.info(f"\n{'='*70}")
+        logger.info(f"📊 Resource Usage")
+        logger.info(f"{'='*70}")
+        logger.info(f"Memory: {stats['memory_mb']:.1f} MB")
+        logger.info(f"CPU: {stats['cpu_percent']:.1f}%")
+        logger.info(f"Elapsed: {stats['elapsed_seconds']:.1f}s")
 
         # 输出汇总
         logger.info(f"\n{'='*70}")
